@@ -1,3 +1,4 @@
+
 <!DOCTYPE html>
 <html lang="pt-BR">
 <head>
@@ -85,6 +86,16 @@
             </div>
             <div class="cal-days" id="cal-days"></div>
             <p class="data-selecionada" id="data-selecionada"></p>
+
+            <div id="previsao-clima" class="previsao-clima" style="display: none;">
+                <h3>
+                    <i class="fas fa-cloud-sun"></i>
+                    Previsão do tempo
+                </h3>
+                <div id="clima-conteudo">
+                    Selecione uma data para consultar o clima.
+                </div>
+            </div>
 
             <hr class="cal-divider">
 
@@ -194,76 +205,77 @@
                     grid.appendChild(div);
                 }
             }
-         function selectDay(date) {
+
+            function selectDay(date) {
                 selectedDate = date;
                 const opts = { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' };
                 document.getElementById('data-selecionada').textContent =
                     'Data selecionada: ' + date.toLocaleDateString('pt-BR', opts);
                 mostrarMsg('');
                 render();
-                document.getElementById('previsao-clima').style.display = 'block';
                 buscarPrevisao(iso(date));
+            }
 
-                
-async function buscarPrevisao(data) {
-    const painel = document.getElementById("previsao-clima");
-    const conteudo = document.getElementById("clima-conteudo");
+            // API DE PREVISÃO DO TEMPO
+            async function buscarPrevisao(data) {
+                const painel = document.getElementById("previsao-clima");
+                const conteudo = document.getElementById("clima-conteudo");
 
-    painel.style.display = "block";
-    conteudo.innerHTML = "Consultando previsão do tempo...";
+                painel.style.display = "block";
+                conteudo.innerHTML = "Consultando previsão do tempo...";
 
-    try {
-        const resposta = await fetch(
-            API + "/api/previsao?data=" + encodeURIComponent(data)
-        );
+                try {
+                    const resposta = await fetch(
+                        API + "/api/previsao?data=" + encodeURIComponent(data)
+                    );
 
-        const clima = await resposta.json();
+                    const clima = await resposta.json();
 
-        if (!resposta.ok) {
-            throw new Error(clima.erro || "Previsão indisponível.");
-        }
+                    if (!resposta.ok) {
+                        throw new Error(clima.erro || "Previsão indisponível.");
+                    }
 
-        const descricao = {
-            0: "Céu limpo",
-            1: "Predominantemente limpo",
-            2: "Parcialmente nublado",
-            3: "Nublado",
-            45: "Neblina",
-            48: "Neblina com geada",
-            51: "Garoa leve",
-            53: "Garoa moderada",
-            55: "Garoa intensa",
-            61: "Chuva leve",
-            63: "Chuva moderada",
-            65: "Chuva forte",
-            71: "Neve leve",
-            73: "Neve moderada",
-            75: "Neve forte",
-            80: "Pancadas de chuva",
-            81: "Pancadas moderadas",
-            82: "Pancadas fortes",
-            95: "Trovoadas",
-            96: "Trovoadas com granizo",
-            99: "Trovoadas fortes com granizo"
-        };
+                    const descricao = {
+                        0: "Céu limpo",
+                        1: "Predominantemente limpo",
+                        2: "Parcialmente nublado",
+                        3: "Nublado",
+                        45: "Neblina",
+                        48: "Neblina com geada",
+                        51: "Garoa leve",
+                        53: "Garoa moderada",
+                        55: "Garoa intensa",
+                        61: "Chuva leve",
+                        63: "Chuva moderada",
+                        65: "Chuva forte",
+                        71: "Neve leve",
+                        73: "Neve moderada",
+                        75: "Neve forte",
+                        80: "Pancadas de chuva",
+                        81: "Pancadas moderadas",
+                        82: "Pancadas fortes",
+                        95: "Trovoadas",
+                        96: "Trovoadas com granizo",
+                        99: "Trovoadas fortes com granizo"
+                    };
 
-        conteudo.innerHTML = `
-            <div class="clima-temperatura">
-                <strong>${clima.temperaturaMaxima}°C</strong>
-                <span>${descricao[clima.codigoClima] || "Condição variável"}</span>
-            </div>
+                    conteudo.innerHTML = `
+                        <div class="clima-temperatura">
+                            <strong>${clima.temperaturaMaxima}°C</strong>
+                            <span>${descricao[clima.codigoClima] || "Condição variável"}</span>
+                        </div>
 
-            <div class="clima-detalhes">
-                <p> Mínima: ${clima.temperaturaMinima}°C</p>
-                <p> Chance de chuva: ${clima.chanceDeChuva ?? "Indisponível"}%</p>
-                <p> Chuva prevista: ${clima.chuvaEmMm} mm</p>
-            </div>
-        `;
+                        <div class="clima-detalhes">
+                            <p> Mínima: ${clima.temperaturaMinima}°C</p>
+                            <p> Chance de chuva: ${clima.chanceDeChuva ?? "Indisponível"}%</p>
+                            <p> Chuva prevista: ${clima.chuvaEmMm} mm</p>
+                        </div>
+                    `;
 
-    } catch (erro) {
-        conteudo.textContent = erro.message;
-    }
-}
+                } catch (erro) {
+                    conteudo.textContent = erro.message;
+                }
+            }
 
             // Busca no servidor as datas já reservadas do espaço escolhido
             async function carregarReservas() {
@@ -366,5 +378,3 @@ async function buscarPrevisao(data) {
     </script>
 </body>
 </html>
-
-
