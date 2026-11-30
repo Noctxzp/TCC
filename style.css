@@ -485,6 +485,54 @@ footer {
 .msg-reserva.ok { color: var(--cor-verde-tropical); }
 .msg-reserva.erro { color: #ff5252; }
 
+/* Janela do clima */
+ 
+.previsao-clima {
+    margin-top: 20px;
+    padding: 20px;
+    border-radius: 12px;
+    background: rgba(20, 20, 25, 0.85);
+    border: 1px solid #202122;
+    text-align: left;
+}
+
+.previsao-clima h3 {
+    margin: 0 0 15px;
+    color: #e4dcdc;
+    font-size: 18px;
+}
+
+.clima-temperatura {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    margin-bottom: 15px;
+}
+
+.clima-temperatura strong {
+    font-size: 32px;
+    color: #6aa8db;
+}
+
+.clima-temperatura span {
+    color: #667788;
+}
+
+.clima-detalhes {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+    gap: 10px;
+}
+
+.clima-detalhes p {
+    margin: 0;
+    padding: 10px;
+    border-radius: 8px;
+    background: rgb(29, 26, 26);
+    color: #e2e2e2;
+    font-size: 13px;
+}
+
 /* Painel de pagamento Pix */
 .pagamento {
     display: flex;
