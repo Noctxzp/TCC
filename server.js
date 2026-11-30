@@ -1,14 +1,8 @@
-// CADASTRO DE USUÁRIOS E RESERVAS COM PAGAMENTO PIX //
+// CADASTRO DE USUÁRIOS E RESERVAS //
 
-const crypto = require("crypto");
 const express = require("express");
 const cors = require("cors");
-const QRCode = require("qrcode");
-const { gerarPixCopiaECola } = require("./pix");
-
 const app = express();
-
-// ---------- CORS ----------
 
 // Sites que podem chamar esta API pelo navegador.
 // Em produção, defina ORIGENS_PERMITIDAS (separadas por vírgula).
@@ -23,83 +17,13 @@ app.use(cors({
     if (!origin || origensPermitidas.includes(origin)) return callback(null, true);
     callback(null, false);
   },
-  methods: ["GET", "POST", "DELETE", "PATCH"]
+  methods: ["GET", "POST", "DELETE"]
 }));
-
 app.use(express.json());
 
-// ---------- CONFIGURAÇÃO ----------
+// ---------- USUÁRIOS ----------
 
-const PRECO_DIARIA = Number(process.env.PRECO_DIARIA || 1500);
-const PRAZO_PAGAMENTO_MIN = Number(process.env.PRAZO_PAGAMENTO_MIN || 30);
-const ADMIN_CHAVE = process.env.ADMIN_CHAVE || "";
-const pixConfigurado = Boolean(process.env.PIX_CHAVE && process.env.PIX_NOME && process.env.PIX_CIDADE);
-
-if (!(PRECO_DIARIA > 0) || !(PRAZO_PAGAMENTO_MIN > 0)) {
-  console.error("PRECO_DIARIA e PRAZO_PAGAMENTO_MIN precisam ser números maiores que zero.");
-  process.exit(1);
-}
-if (!pixConfigurado) {
-  console.log("Pagamento Pix desativado (defina PIX_CHAVE, PIX_NOME e PIX_CIDADE). Reservas serão recusadas.");
-}
-if (!ADMIN_CHAVE) {
-  console.log("Área administrativa desativada (defina ADMIN_CHAVE).");
-}
-
-// ---------- ÁREA ADMINISTRATIVA (chave no cabeçalho x-admin-key) ----------
-
-function exigirAdmin(req, res, next) {
-  if (!ADMIN_CHAVE) {
-    return res.status(503).json({ erro: "Área administrativa desativada (defina ADMIN_CHAVE)." });
-  }
-  const enviada = Buffer.from(String(req.get("x-admin-key") || ""));
-  const esperada = Buffer.from(ADMIN_CHAVE);
-  if (enviada.length !== esperada.length || !crypto.timingSafeEqual(enviada, esperada)) {
-    return res.status(401).json({ erro: "Não autorizado." });
-  }
-  next();
-}
-
-// ---------- AVISO DE NOVA RESERVA POR WHATSAPP (CallMeBot) ----------
-
-const whatsappConfigurado = Boolean(process.env.WHATSAPP_FONE && process.env.WHATSAPP_APIKEY);
-
-if (!whatsappConfigurado) {
-  console.log("Aviso por WhatsApp desativado (defina WHATSAPP_FONE e WHATSAPP_APIKEY).");
-}
-
-// Envia em segundo plano: se o WhatsApp falhar, a reserva continua valendo.
-function avisarWhatsApp(reserva) {
-  if (!whatsappConfigurado) return;
-
-  const dataBR = reserva.data.split("-").reverse().join("/");
-  const texto =
-    `*Nova reserva AGUARDANDO PAGAMENTO - Nino Clube*\n` +
-    `Espaço: ${reserva.espaco}\n` +
-    `Data: ${dataBR}\n` +
-    `Valor: R$ ${reserva.valor.toFixed(2).replace(".", ",")}\n` +
-    `Nome: ${String(reserva.nome).slice(0, 80)}\n` +
-    `Telefone: ${String(reserva.telefone).slice(0, 30)}\n` +
-    `Código: ${reserva.id}`;
-
-  const params = new URLSearchParams({
-    phone: process.env.WHATSAPP_FONE,
-    text: texto,
-    apikey: process.env.WHATSAPP_APIKEY
-  });
-
-  fetch("https://api.callmebot.com/whatsapp.php?" + params.toString())
-    .then(resp => {
-      if (resp.ok) console.log(`WhatsApp de aviso enviado (reserva ${reserva.id}).`);
-      else console.error(`Falha no aviso por WhatsApp: status ${resp.status}.`);
-    })
-    .catch(err => console.error("Falha no aviso por WhatsApp:", err.message));
-}
-
-// ---------- USUÁRIOS (somente administrador) ----------
-
-app.use("/usuarios", exigirAdmin);
-
+// Usuários cadastrados no sistema (em memória: some ao reiniciar o servidor)
 let usuarios = [
   { id: 1, nome: "Richard Teixeira", email: "richard@gmail.com", telefone: "11987563468", criadoEm: new Date() },
   { id: 2, nome: "Noemy portapilla", email: "noemy@gmail.com", telefone: "11934567896", criadoEm: new Date() },
@@ -170,59 +94,32 @@ function dataValida(texto) {
   return d.getFullYear() === ano && d.getMonth() === mes - 1 && d.getDate() === dia;
 }
 
-// Valida o CPF (11 dígitos, sem pontuação) pelos dígitos verificadores
-function cpfValido(cpf) {
-  if (!/^\d{11}$/.test(cpf) || /^(\d)\1{10}$/.test(cpf)) return false;
-  const digito = (base) => {
-    let soma = 0;
-    for (let i = 0; i < base.length; i++) soma += Number(base[i]) * (base.length + 1 - i);
-    const resto = (soma * 10) % 11;
-    return resto === 10 ? 0 : resto;
-  };
-  return digito(cpf.slice(0, 9)) === Number(cpf[9]) && digito(cpf.slice(0, 10)) === Number(cpf[10]);
-}
-
-// "confirmada" | "aguardando_pagamento" | "expirada"
-function situacao(r) {
-  if (r.status === "confirmada") return "confirmada";
-  return new Date(r.expiraEm).getTime() > Date.now() ? "aguardando_pagamento" : "expirada";
-}
-
-function ocupaData(r) {
-  return situacao(r) !== "expirada";
-}
-
-function visaoAdmin(r) {
-  return { ...r, situacao: situacao(r) };
-}
-
-// Público: só espaço e data das reservas que ocupam a agenda (sem nome nem telefone)
+// Listar reservas (filtros opcionais: ?espaco=Vila Gilda&data=2026-12-25)
 app.get("/reservas", (req, res) => {
-  const { espaco } = req.query;
-  let lista = reservas.filter(ocupaData);
+  const { espaco, data } = req.query;
+  let lista = reservas;
+
   if (espaco) lista = lista.filter(r => r.espaco === espaco);
-  res.json(lista.map(r => ({ espaco: r.espaco, data: r.data })));
+  if (data) lista = lista.filter(r => r.data === data);
+
+  res.json(lista);
 });
 
-// Público: cria a reserva (aguardando pagamento) e devolve o Pix
-app.post("/reservas", async (req, res) => {
-  if (!pixConfigurado) {
-    return res.status(503).json({ erro: "Pagamento ainda não está configurado. Tente mais tarde." });
-  }
+// Buscar uma reserva
+app.get("/reservas/:id", (req, res) => {
+  const id = Number(req.params.id);
+  const reserva = reservas.find(r => r.id === id);
 
-  const { nome, telefone, cpf, espaco, data } = req.body || {};
+  if (!reserva) return res.status(404).json({ erro: "Reserva não encontrada." });
+  res.json(reserva);
+});
 
-  if (typeof nome !== "string" || typeof telefone !== "string" ||
-      typeof espaco !== "string" || typeof data !== "string" ||
-      !nome.trim() || !telefone.trim() || !espaco || !data) {
+// Criar reserva
+app.post("/reservas", (req, res) => {
+  const { nome, telefone, espaco, data } = req.body || {};
+
+  if (!nome || !telefone || !espaco || !data) {
     return res.status(400).json({ erro: "nome, telefone, espaco e data são obrigatórios." });
-  }
-  if (nome.length > 80 || telefone.length > 30) {
-    return res.status(400).json({ erro: "Nome ou telefone grande demais." });
-  }
-  const cpfLimpo = String(cpf || "").replace(/\D/g, "");
-  if (!cpfValido(cpfLimpo)) {
-    return res.status(400).json({ erro: "CPF inválido." });
   }
   if (!ESPACOS.includes(espaco)) {
     return res.status(400).json({ erro: `Espaço inválido. Use: ${ESPACOS.join(" ou ")}.` });
@@ -233,7 +130,7 @@ app.post("/reservas", async (req, res) => {
   if (data < hojeISO()) {
     return res.status(400).json({ erro: "Não é possível reservar uma data que já passou." });
   }
-  if (reservas.some(r => r.espaco === espaco && r.data === data && ocupaData(r))) {
+  if (reservas.some(r => r.espaco === espaco && r.data === data)) {
     return res.status(409).json({ erro: "Esse espaço já está reservado nessa data." });
   }
 
@@ -241,85 +138,98 @@ app.post("/reservas", async (req, res) => {
     id: proximaReservaId++,
     nome: nome.trim(),
     telefone: telefone.trim(),
-    cpf: cpfLimpo,
     espaco,
     data,
-    valor: PRECO_DIARIA,
-    status: "aguardando_pagamento",
-    expiraEm: new Date(Date.now() + PRAZO_PAGAMENTO_MIN * 60 * 1000).toISOString(),
-    criadoEm: new Date().toISOString()
+    criadoEm: new Date()
   };
-
-  // Entra na lista antes do "await", para ninguém pegar a mesma data ao mesmo tempo
   reservas.push(reserva);
-
-  try {
-    const pixCopiaECola = gerarPixCopiaECola({
-      chave: process.env.PIX_CHAVE,
-      valor: reserva.valor,
-      nome: process.env.PIX_NOME,
-      cidade: process.env.PIX_CIDADE,
-      txid: `NINO${reserva.id}`
-    });
-    const qrCode = await QRCode.toDataURL(pixCopiaECola, { margin: 1, width: 300 });
-
-    avisarWhatsApp(reserva);
-
-    res.status(201).json({
-      id: reserva.id,
-      espaco: reserva.espaco,
-      data: reserva.data,
-      valor: reserva.valor,
-      status: situacao(reserva),
-      expiraEm: reserva.expiraEm,
-      pixCopiaECola,
-      qrCode
-    });
-  } catch (err) {
-    reservas = reservas.filter(r => r.id !== reserva.id);
-    console.error("Erro ao gerar o Pix:", err.message);
-    res.status(500).json({ erro: "Não foi possível gerar o pagamento. Tente novamente." });
-  }
+  res.status(201).json(reserva);
 });
 
-// ---------- ADMINISTRAÇÃO DE RESERVAS ----------
-
-app.get("/admin/reservas", exigirAdmin, (req, res) => {
-  res.json(reservas.map(visaoAdmin));
-});
-
-// Confirmar depois de ver o dinheiro na conta
-app.patch("/admin/reservas/:id/confirmar", exigirAdmin, (req, res) => {
-  const id = Number(req.params.id);
-  const reserva = reservas.find(r => r.id === id);
-
-  if (!reserva) return res.status(404).json({ erro: "Reserva não encontrada." });
-  if (situacao(reserva) === "confirmada") return res.json(visaoAdmin(reserva));
-
-  // Se já expirou, só reativa se a data ainda estiver livre
-  const conflito = reservas.some(r =>
-    r.id !== reserva.id && r.espaco === reserva.espaco && r.data === reserva.data && ocupaData(r)
-  );
-  if (conflito) {
-    return res.status(409).json({
-      erro: "Essa data já foi ocupada por outra reserva. Devolva o pagamento a este cliente."
-    });
-  }
-
-  reserva.status = "confirmada";
-  reserva.confirmadaEm = new Date().toISOString();
-  res.json(visaoAdmin(reserva));
-});
-
-// Cancelar / remover
-app.delete("/admin/reservas/:id", exigirAdmin, (req, res) => {
+// Cancelar reserva
+app.delete("/reservas/:id", (req, res) => {
   const id = Number(req.params.id);
   const index = reservas.findIndex(r => r.id === id);
 
   if (index === -1) return res.status(404).json({ erro: "Reserva não encontrada." });
 
   reservas.splice(index, 1);
-  res.json({ mensagem: "Reserva removida." });
+  res.json({ mensagem: "Reserva cancelada." });
 });
 
-app.listen(3000, () => console.log("Servidor rodando na porta 3000"));
+// api do clima
+
+async function consultarPrevisao(data, latitude, longitude) {
+    const parametros = new URLSearchParams({
+        latitude: latitude,
+        longitude: longitude,
+        daily: [
+            "temperature_2m_max",
+            "temperature_2m_min",
+            "precipitation_probability_max",
+            "precipitation_sum",
+            "weather_code"
+        ].join(","),
+        timezone: "America/Sao_Paulo",
+        start_date: data,
+        end_date: data
+    });
+
+    const resposta = await fetch(
+        `https://api.open-meteo.com/v1/forecast?${parametros}`
+    );
+
+    if (!resposta.ok) {
+        throw new Error("Não foi possível consultar a previsão.");
+    }
+
+    const resultado = await resposta.json();
+
+    if (!resultado.daily || !resultado.daily.time ||
+        resultado.daily.time.length === 0) {
+        throw new Error("Previsão indisponível para esta data.");
+    }
+
+    return {
+        data: resultado.daily.time[0],
+        temperaturaMaxima: resultado.daily.temperature_2m_max[0],
+        temperaturaMinima: resultado.daily.temperature_2m_min[0],
+        chanceDeChuva: resultado.daily.precipitation_probability_max[0],
+        chuvaEmMm: resultado.daily.precipitation_sum[0],
+        codigoClima: resultado.daily.weather_code[0]
+    };
+}
+
+// Rota para consultar a previsão
+app.get("/api/previsao", async (req, res) => {
+    const { data } = req.query;
+
+    if (!data || !dataValida(data)) {
+        return res.status(400).json({
+            erro: "Data inválida. Use AAAA-MM-DD."
+        });
+    }
+
+    // Coordenadas provisórias: São Paulo
+    const latitude = -23.5505;
+    const longitude = -46.6333;
+
+    try {
+        const previsao = await consultarPrevisao(
+            data,
+            latitude,
+            longitude
+        );
+
+        res.json(previsao);
+
+    } catch (erro) {
+        res.status(500).json({
+            erro: erro.message
+        });
+    }
+});
+
+app.listen(3000, () => {
+  console.log("Servidor rodando em http://localhost:3000");
+});
