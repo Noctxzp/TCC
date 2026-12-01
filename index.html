@@ -22,14 +22,24 @@
 
         <div class="vitrine-aluguel">
             <div class="item-card">
-                <img src="https://i.postimg.cc/nVR4WxVh/nino-capa-rivieira.jpg" alt="Chácara Riveira" class="card-img">
+                <div class="galeria-card" data-galeria="riveira">
+                    <button class="galeria-seta anterior" type="button" aria-label="Foto anterior">&#10094;</button>
+                    <img src="https://i.postimg.cc/nVR4WxVh/nino-capa-rivieira.jpg" alt="Chácara Riveira" class="card-img galeria-imagem">
+                    <button class="galeria-seta proxima" type="button" aria-label="Próxima foto">&#10095;</button>
+                    <span class="galeria-contador">1 / 1</span>
+                </div>
                 <span class="card-label">Chácara Riveira</span>
                 <span class="card-desc">Disponível para locação diária e eventos</span>
                 <a href="#agendamento" class="btn-alugar">Alugar</a>
             </div>
 
             <div class="item-card">
-                <img src="https://i.postimg.cc/BZgYQRSL/Vila%20Gilda.jpg" alt="Vila Gilda" class="card-img">
+                <div class="galeria-card" data-galeria="vilagilda">
+                    <button class="galeria-seta anterior" type="button" aria-label="Foto anterior">&#10094;</button>
+                    <img src="https://i.postimg.cc/BZgYQRSL/Vila%20Gilda.jpg" alt="Vila Gilda" class="card-img galeria-imagem">
+                    <button class="galeria-seta proxima" type="button" aria-label="Próxima foto">&#10095;</button>
+                    <span class="galeria-contador">1 / 1</span>
+                </div>
                 <span class="card-label">Vila Gilda</span>
                 <span class="card-desc">Disponível para locação diária e eventos</span>
                 <a href="#agendamento" class="btn-alugar">Alugar</a>
@@ -87,13 +97,8 @@
             <p class="data-selecionada" id="data-selecionada"></p>
 
             <div id="previsao-clima" class="previsao-clima" style="display: none;">
-                <h3>
-                    <i class="fas fa-cloud-sun"></i>
-                    Previsão do tempo
-                </h3>
-                <div id="clima-conteudo">
-                    Selecione uma data para consultar o clima.
-                </div>
+                <h3><i class="fas fa-cloud-sun"></i> Previsão do tempo</h3>
+                <div id="clima-conteudo">Selecione uma data para consultar o clima.</div>
             </div>
 
             <hr class="cal-divider">
@@ -155,6 +160,15 @@
         <p>&copy; 2026 Nino Clube. Todos os direitos reservados.</p>
     </footer>
 
+    <!-- Janela de fotos ampliadas -->
+    <div class="galeria-modal" id="galeria-modal">
+        <button class="galeria-fechar" id="galeria-fechar" type="button" aria-label="Fechar">&times;</button>
+        <button class="galeria-modal-seta anterior" id="modal-anterior" type="button" aria-label="Foto anterior">&#10094;</button>
+        <img id="galeria-modal-imagem" src="" alt="Foto ampliada do imóvel">
+        <button class="galeria-modal-seta proxima" id="modal-proxima" type="button" aria-label="Próxima foto">&#10095;</button>
+        <span class="galeria-modal-contador" id="modal-contador"></span>
+    </div>
+
     <script>
         (function () {
             const API = ['localhost', '127.0.0.1'].includes(location.hostname) ? 'http://localhost:3000' : 'https://api.open-meteo.com/v1/forecast?latitude=-23.5475&longitude=-46.6361&hourly=temperature_2m';
@@ -162,7 +176,7 @@
                             'Julho','Agosto','Setembro','Outubro','Novembro','Dezembro'];
             let current = new Date();
             let selectedDate = null;
-            let reservadas = new Set(); // datas (AAAA-MM-DD) já ocupadas no espaço escolhido
+            let reservadas = new Set();
             let timerPagamento = null;
             let codigoReserva = '';
             let timerContagem = null;
@@ -170,7 +184,6 @@
             const selectItem = document.getElementById('f-item');
             const msg = document.getElementById('msg-reserva');
 
-            // Converte Date para AAAA-MM-DD (horário local)
             function iso(date) {
                 const m = String(date.getMonth() + 1).padStart(2, '0');
                 const d = String(date.getDate()).padStart(2, '0');
@@ -240,17 +253,13 @@
                         mostrarMsg('Pagamento ainda pendente de confirmação.', 'erro');
                     }
                 } catch (_) {
-                    if (exibirSePendente) {
-                        mostrarMsg('Não foi possível consultar o status agora.', 'erro');
-                    }
+                    if (exibirSePendente) mostrarMsg('Não foi possível consultar o status agora.', 'erro');
                 }
             }
 
             function iniciarVerificacaoPagamento(reservaId) {
                 pararVerificacaoPagamento();
-                timerPagamento = setInterval(() => {
-                    consultarStatusReserva(reservaId, false);
-                }, 3000);
+                timerPagamento = setInterval(() => consultarStatusReserva(reservaId, false), 3000);
             }
 
             function fmtTempo(ms) {
@@ -280,7 +289,6 @@
                 timerContagem = setInterval(atualizar, 1000);
             }
 
-            // Guarda a reserva pendente neste navegador para o painel voltar se a página for recarregada
             function salvarPendente(d) {
                 try {
                     localStorage.setItem('ninoReservaPendente', JSON.stringify({
@@ -371,7 +379,7 @@
                     }
 
                     pararVerificacaoPagamento();
-                    if (typeof limparPendente === 'function') limparPendente();
+                    limparPendente();
                     document.getElementById('pagamento').hidden = true;
                     mostrarMsg(
                         dados.status === 'cancelada'
@@ -390,8 +398,7 @@
             function render() {
                 const year = current.getFullYear();
                 const month = current.getMonth();
-                document.getElementById('cal-month-label').textContent =
-                    MONTHS[month] + ' ' + year;
+                document.getElementById('cal-month-label').textContent = MONTHS[month] + ' ' + year;
 
                 const grid = document.getElementById('cal-days');
                 grid.innerHTML = '';
@@ -440,7 +447,6 @@
                 buscarPrevisao(iso(date));
             }
 
-            // API DE PREVISÃO DO TEMPO
             async function buscarPrevisao(data) {
                 const painel = document.getElementById("previsao-clima");
                 const conteudo = document.getElementById("clima-conteudo");
@@ -449,38 +455,19 @@
                 conteudo.innerHTML = "Consultando previsão do tempo...";
 
                 try {
-                    const resposta = await fetch(
-                        API + "/api/previsao?data=" + encodeURIComponent(data)
-                    );
-
+                    const resposta = await fetch(API + "/api/previsao?data=" + encodeURIComponent(data));
                     const clima = await resposta.json();
 
-                    if (!resposta.ok) {
-                        throw new Error(clima.erro || "Previsão indisponível.");
-                    }
+                    if (!resposta.ok) throw new Error(clima.erro || "Previsão indisponível.");
 
                     const descricao = {
-                        0: "Céu limpo",
-                        1: "Predominantemente limpo",
-                        2: "Parcialmente nublado",
-                        3: "Nublado",
-                        45: "Neblina",
-                        48: "Neblina com geada",
-                        51: "Garoa leve",
-                        53: "Garoa moderada",
-                        55: "Garoa intensa",
-                        61: "Chuva leve",
-                        63: "Chuva moderada",
-                        65: "Chuva forte",
-                        71: "Neve leve",
-                        73: "Neve moderada",
-                        75: "Neve forte",
-                        80: "Pancadas de chuva",
-                        81: "Pancadas moderadas",
-                        82: "Pancadas fortes",
-                        95: "Trovoadas",
-                        96: "Trovoadas com granizo",
-                        99: "Trovoadas fortes com granizo"
+                        0: "Céu limpo", 1: "Predominantemente limpo", 2: "Parcialmente nublado",
+                        3: "Nublado", 45: "Neblina", 48: "Neblina com geada",
+                        51: "Garoa leve", 53: "Garoa moderada", 55: "Garoa intensa",
+                        61: "Chuva leve", 63: "Chuva moderada", 65: "Chuva forte",
+                        71: "Neve leve", 73: "Neve moderada", 75: "Neve forte",
+                        80: "Pancadas de chuva", 81: "Pancadas moderadas", 82: "Pancadas fortes",
+                        95: "Trovoadas", 96: "Trovoadas com granizo", 99: "Trovoadas fortes com granizo"
                     };
 
                     conteudo.innerHTML = `
@@ -488,20 +475,17 @@
                             <strong>${clima.temperaturaMaxima}°C</strong>
                             <span>${descricao[clima.codigoClima] || "Condição variável"}</span>
                         </div>
-
                         <div class="clima-detalhes">
-                            <p> Mínima: ${clima.temperaturaMinima}°C</p>
-                            <p> Chance de chuva: ${clima.chanceDeChuva ?? "Indisponível"}%</p>
-                            <p> Chuva prevista: ${clima.chuvaEmMm} mm</p>
+                            <p>Mínima: ${clima.temperaturaMinima}°C</p>
+                            <p>Chance de chuva: ${clima.chanceDeChuva ?? "Indisponível"}%</p>
+                            <p>Chuva prevista: ${clima.chuvaEmMm} mm</p>
                         </div>
                     `;
-
                 } catch (erro) {
                     conteudo.textContent = erro.message;
                 }
             }
 
-            // Busca no servidor as datas já reservadas do espaço escolhido
             async function carregarReservas() {
                 const espaco = selectItem.value;
                 reservadas = new Set();
@@ -516,7 +500,6 @@
                     }
                 }
 
-                // se a data escolhida acabou de ficar ocupada, desmarca
                 if (selectedDate && reservadas.has(iso(selectedDate))) limparDataSelecionada();
                 render();
             }
@@ -539,7 +522,6 @@
             });
 
             render();
-
             restaurarPendente();
 
             window.solicitarReserva = async function () {
@@ -605,8 +587,136 @@
                     botao.disabled = false;
                 }
 
-                carregarReservas(); // atualiza os dias ocupados
+                carregarReservas();
             };
+        })();
+    </script>
+
+    <!-- fotos -->
+    <script>
+        (function () {
+            
+            const imagens = {
+                riveira: [
+                    "https://i.postimg.cc/nVR4WxVh/nino-capa-rivieira.jpg",
+                    "https://i.postimg.cc/cJDNbcyY/25e34b3c-49f7-4362-b3d9-aed7450bb151.jpg",
+                    "https://i.postimg.cc/W49PH7Lk/27e05856-5749-494f-af84-a7f9e375b003.jpg",
+                    "https://i.postimg.cc/tgrHMzQk/30070965-277d-4f5b-a2c2-69c69bc53852.jpg",
+                    "https://i.postimg.cc/zfd1ckZk/3463571d-893b-4a31-bf33-222f3cb2e40a.jpg",
+                    "https://i.postimg.cc/xdsS4PDM/515c4245-47fa-4008-bba1-62a8d34b0a40.jpg",
+                    "https://i.postimg.cc/3wLHcZ52/5800d530-0691-4ce5-9151-d8f4494b6d06.jpg",
+                    "https://i.postimg.cc/s2nRNJd9/9527a648-c1e2-4222-91f5-3934a4e86ac2.jpg",
+                    "https://i.postimg.cc/1zWZjKhf/9d446715-c5fe-4a79-b125-5845b6361cc9.jpg",
+                    "https://i.postimg.cc/ZqfhMLtj/a281a7fc-2d60-4f9c-9c36-4190f4be140e.jpg",
+                    "https://i.postimg.cc/TPkX4cMN/c94b3e44-9e25-4ab4-ae8c-c40c57a4dd57.jpg"
+                    
+                ],
+
+                vilagilda: [
+                    "https://i.postimg.cc/BZgYQRSL/Vila%20Gilda.jpg",
+                    "https://i.postimg.cc/XNfCBZwk/240adc62-6b2d-4552-9335-f9f383a507446.jpg",
+                    "https://i.postimg.cc/fWc9S3xv/370356b7-f912-4274-88e8-0a867f1212aa.jpg",
+                    "https://i.postimg.cc/MZ7Qfcy7/5.jpg",
+                    "https://i.postimg.cc/fWc9S3x7/6.jpg",
+                    "https://i.postimg.cc/L4t1gqzB/9f3057ee-139b-4c67-a379-9712bb7235b2.jpg",
+                    "https://i.postimg.cc/FFyLkfjZ/a28b4fd8-803b-40ab-8db5-f90dde43ff5d.jpg"
+
+                ]
+            };
+
+            const modal = document.getElementById("galeria-modal");
+            const modalImagem = document.getElementById("galeria-modal-imagem");
+            const modalContador = document.getElementById("modal-contador");
+
+            let galeriaAtual = null;
+            let indiceAtual = 0;
+
+            const galerias = document.querySelectorAll(".galeria-card");
+
+            function atualizarGaleria(galeria) {
+                const nome = galeria.dataset.galeria;
+                const lista = imagens[nome];
+                const imagem = galeria.querySelector(".galeria-imagem");
+                const contador = galeria.querySelector(".galeria-contador");
+
+                imagem.src = lista[indiceAtual];
+                contador.textContent = `${indiceAtual + 1} / ${lista.length}`;
+
+                const esconderSetas = lista.length <= 1;
+                galeria.querySelector(".anterior").style.display = esconderSetas ? "none" : "block";
+                galeria.querySelector(".proxima").style.display = esconderSetas ? "none" : "block";
+            }
+
+            function atualizarModal() {
+                const lista = imagens[galeriaAtual];
+                modalImagem.src = lista[indiceAtual];
+                modalContador.textContent = `${indiceAtual + 1} / ${lista.length}`;
+                document.getElementById("modal-anterior").style.display = lista.length <= 1 ? "none" : "block";
+                document.getElementById("modal-proxima").style.display = lista.length <= 1 ? "none" : "block";
+            }
+
+            function mudarFoto(direcao) {
+                if (!galeriaAtual) return;
+                const lista = imagens[galeriaAtual];
+                indiceAtual = (indiceAtual + direcao + lista.length) % lista.length;
+
+                const galeria = document.querySelector(`.galeria-card[data-galeria="${galeriaAtual}"]`);
+                atualizarGaleria(galeria);
+
+                if (modal.classList.contains("ativo")) atualizarModal();
+            }
+
+            function abrirModal(galeria) {
+                galeriaAtual = galeria.dataset.galeria;
+                modal.classList.add("ativo");
+                document.body.style.overflow = "hidden";
+                atualizarModal();
+            }
+
+            function fecharModal() {
+                modal.classList.remove("ativo");
+                document.body.style.overflow = "";
+            }
+
+            galerias.forEach(galeria => {
+                const nome = galeria.dataset.galeria;
+                if (!imagens[nome] || imagens[nome].length === 0) return;
+
+                indiceAtual = 0;
+                atualizarGaleria(galeria);
+
+                galeria.querySelector(".anterior").addEventListener("click", () => {
+                    galeriaAtual = nome;
+                    indiceAtual = imagens[nome].indexOf(galeria.querySelector(".galeria-imagem").getAttribute("src"));
+                    mudarFoto(-1);
+                });
+
+                galeria.querySelector(".proxima").addEventListener("click", () => {
+                    galeriaAtual = nome;
+                    indiceAtual = imagens[nome].indexOf(galeria.querySelector(".galeria-imagem").getAttribute("src"));
+                    mudarFoto(1);
+                });
+
+                galeria.querySelector(".galeria-imagem").addEventListener("click", () => {
+                    indiceAtual = imagens[nome].indexOf(galeria.querySelector(".galeria-imagem").getAttribute("src"));
+                    abrirModal(galeria);
+                });
+            });
+
+            document.getElementById("modal-anterior").addEventListener("click", () => mudarFoto(-1));
+            document.getElementById("modal-proxima").addEventListener("click", () => mudarFoto(1));
+            document.getElementById("galeria-fechar").addEventListener("click", fecharModal);
+
+            modal.addEventListener("click", evento => {
+                if (evento.target === modal) fecharModal();
+            });
+
+            document.addEventListener("keydown", evento => {
+                if (!modal.classList.contains("ativo")) return;
+                if (evento.key === "Escape") fecharModal();
+                if (evento.key === "ArrowRight") mudarFoto(1);
+                if (evento.key === "ArrowLeft") mudarFoto(-1);
+            });
         })();
     </script>
 </body>
