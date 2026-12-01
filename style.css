@@ -591,71 +591,31 @@ footer {
     font-size: 0.8rem;
     line-height: 1.5;
 }
-
-/* Login / conta */
-.auth-box {
-    display: flex;
-    flex-direction: column;
-    gap: 12px;
+.confirmacao-pagamento {
+    margin-top: 16px;
+    padding: 18px;
+    border-radius: 10px;
+    background: rgba(22, 163, 74, 0.14);
+    border: 1px solid #22c55e;
+    text-align: center;
 }
 
-.auth-box[hidden], .usuario-box[hidden], .auth-box input[hidden] { display: none; }
-
-.auth-tabs {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: 6px;
-    padding: 4px;
-    border-radius: 12px;
-    background: var(--cor-fundo-profundo);
+.confirmacao-pagamento h3 {
+    margin: 0 0 8px;
+    color: #4ade80;
 }
 
-.auth-tabs button {
-    padding: 10px;
-    border: none;
-    border-radius: 9px;
-    background: transparent;
-    color: var(--cor-texto-mutado);
-    font-weight: 700;
-    cursor: pointer;
+.conf-resumo {
+    font-weight: 600;
+    margin: 6px 0;
 }
 
-.auth-tabs button.ativo {
-    background: var(--cor-azul-logo);
-    color: #fff;
+.conf-status {
+    margin: 6px 0;
 }
 
-.auth-box input {
-    padding: 13px 16px;
-    border: 1px solid rgba(255, 255, 255, 0.1);
-    border-radius: 12px;
-    font-size: 0.95rem;
-    color: #fff;
-    background: var(--cor-fundo-profundo);
-    outline: none;
-}
-
-.auth-box input:focus { border-color: var(--cor-azul-logo); }
-
-.usuario-box {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 12px;
-    padding: 12px 16px;
-    border-radius: 12px;
-    background: rgba(0, 230, 118, 0.08);
-    border: 1px solid rgba(0, 230, 118, 0.3);
+.conf-codigo {
     font-size: 0.9rem;
+    opacity: 0.85;
+    margin-top: 8px;
 }
-
-.usuario-box button {
-    padding: 6px 14px;
-    border: 1px solid rgba(255, 255, 255, 0.2);
-    border-radius: 8px;
-    background: transparent;
-    color: var(--cor-texto-claro);
-    cursor: pointer;
-}
-
-.usuario-box button:hover { border-color: #ff5252; color: #ff5252; }
