@@ -1,4 +1,3 @@
-
 <!DOCTYPE html>
 <html lang="pt-BR">
 <head>
@@ -100,21 +99,9 @@
             <hr class="cal-divider">
 
             <div class="form-agendamento">
-                <div class="auth-box" id="auth-box">
-                    <div class="auth-tabs">
-                        <button type="button" id="tab-entrar" class="ativo">Entrar</button>
-                        <button type="button" id="tab-criar">Criar conta</button>
-                    </div>
-                    <input type="text" id="a-nome" placeholder="Nome completo" autocomplete="name">
-                    <input type="tel" id="a-tel" placeholder="Telefone / WhatsApp" autocomplete="tel" hidden>
-                    <input type="text" id="a-cpf" placeholder="CPF (somente números)" inputmode="numeric" maxlength="14" autocomplete="off">
-                    <button class="btn-reserva" type="button" id="a-enviar">Entrar</button>
-                    <p class="msg-reserva" id="msg-auth"></p>
-                </div>
-                <div class="usuario-box" id="usuario-box" hidden>
-                    <span>Olá, <strong id="u-nome"></strong></span>
-                    <button type="button" id="btn-sair">Sair</button>
-                </div>
+                <input type="text" id="f-nome" placeholder="Seu nome completo">
+                <input type="tel" id="f-tel" placeholder="Telefone / WhatsApp">
+                <input type="text" id="f-cpf" placeholder="CPF (somente números)" inputmode="numeric" maxlength="14" autocomplete="off">
                 <select id="f-item">
                     <option value="" disabled selected>Selecione o espaço</option>
                     <option value="Chácara Riveira">Chácara Riveira</option>
@@ -122,13 +109,35 @@
                 </select>
                 <button class="btn-reserva" type="button" onclick="solicitarReserva()">Solicitar Reserva</button>
                 <p class="msg-reserva" id="msg-reserva"></p>
+
                 <div class="pagamento" id="pagamento" hidden>
                     <h3>Pague para confirmar sua reserva</h3>
+                    <ol class="etapas" id="etapas">
+                        <li class="etapa feita"><span>&#10003;</span> Reserva enviada</li>
+                        <li class="etapa atual"><span>2</span> Aguardando pagamento e confirmação</li>
+                        <li class="etapa"><span>3</span> Reserva confirmada</li>
+                    </ol>
+                    <div class="espera" id="espera">
+                        <span class="espera-ponto"></span>
+                        <div>
+                            <strong>Reserva pendente</strong><br>
+                            <small id="espera-tempo"></small><br>
+                            <small>Esta tela atualiza sozinha quando o pagamento for confirmado. Não precisa recarregar.</small>
+                        </div>
+                    </div>
                     <p class="pag-resumo" id="pag-resumo"></p>
                     <img id="pag-qr" alt="QR Code Pix" width="220" height="220">
                     <textarea id="pag-codigo" readonly rows="4"></textarea>
                     <button type="button" id="pag-copiar" class="btn-copiar">Copiar código Pix</button>
+                    <button type="button" id="pag-cancelar" class="btn-copiar btn-cancelar">Cancelar reserva</button>
                     <p class="pag-aviso" id="pag-aviso"></p>
+                </div>
+
+                <div class="confirmacao-pagamento" id="confirmacao-pagamento" hidden>
+                    <h3><i class="fas fa-check-circle"></i> Pagamento concluído!</h3>
+                    <p class="conf-resumo" id="conf-resumo"></p>
+                    <p class="conf-status" id="conf-status">Seu pagamento foi confirmado e a data está reservada para você.</p>
+                    <p class="conf-codigo" id="conf-codigo"></p>
                 </div>
             </div>
         </div>
@@ -148,12 +157,15 @@
 
     <script>
         (function () {
-            const API = ['localhost', '127.0.0.1'].includes(location.hostname) ? 'http://localhost:3000' : 'https://COLOQUE-AQUI-O-ENDERECO-DA-API';
+            const API = ['localhost', '127.0.0.1'].includes(location.hostname) ? 'http://localhost:3000' : 'https://api.open-meteo.com/v1/forecast?latitude=-23.5475&longitude=-46.6361&hourly=temperature_2m';
             const MONTHS = ['Janeiro','Fevereiro','Março','Abril','Maio','Junho',
                             'Julho','Agosto','Setembro','Outubro','Novembro','Dezembro'];
             let current = new Date();
             let selectedDate = null;
             let reservadas = new Set(); // datas (AAAA-MM-DD) já ocupadas no espaço escolhido
+            let timerPagamento = null;
+            let codigoReserva = '';
+            let timerContagem = null;
 
             const selectItem = document.getElementById('f-item');
             const msg = document.getElementById('msg-reserva');
@@ -170,18 +182,209 @@
                 msg.className = 'msg-reserva ' + (tipo || '');
             }
 
-            // Lista os dias (AAAA-MM-DD) de um período, inclusive entrada e saída
-            function diasEntre(inicio, fim) {
-                const lista = [];
-                for (let t = Date.parse(inicio + 'T00:00:00Z'); t <= Date.parse(fim + 'T00:00:00Z'); t += 86400000) {
-                    lista.push(new Date(t).toISOString().slice(0, 10));
-                }
-                return lista;
-            }
-
             function limparDataSelecionada() {
                 selectedDate = null;
                 document.getElementById('data-selecionada').textContent = '';
+            }
+
+            function pararVerificacaoPagamento() {
+                if (timerContagem) {
+                    clearInterval(timerContagem);
+                    timerContagem = null;
+                }
+                if (timerPagamento) {
+                    clearInterval(timerPagamento);
+                    timerPagamento = null;
+                }
+            }
+
+            function mostrarConfirmacaoConcluida(dados) {
+                pararVerificacaoPagamento();
+                limparPendente();
+                const dataTxt = dados.data.split('-').reverse().join('/');
+                const valorTxt = Number(dados.valor).toLocaleString('pt-BR', {
+                    style: 'currency',
+                    currency: 'BRL'
+                });
+
+                document.getElementById('pagamento').hidden = true;
+                mostrarMsg('');
+
+                document.getElementById('conf-resumo').textContent =
+                    dados.espaco + ' em ' + dataTxt + ' — ' + valorTxt;
+                document.getElementById('conf-status').textContent =
+                    'Pagamento concluído! Sua reserva está confirmada para ' + dados.nome + '.';
+                document.getElementById('conf-codigo').textContent =
+                    'Código da reserva: #' + dados.id;
+
+                const painelConf = document.getElementById('confirmacao-pagamento');
+                painelConf.hidden = false;
+                painelConf.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                carregarReservas();
+            }
+
+            async function consultarStatusReserva(reservaId, exibirSePendente) {
+                try {
+                    const r = await fetch(API + '/reservas/' + encodeURIComponent(reservaId) + '/status?codigo=' + encodeURIComponent(codigoReserva));
+                    if (!r.ok) return;
+                    const info = await r.json();
+                    if (info.status === 'confirmado') {
+                        mostrarConfirmacaoConcluida(info);
+                    } else if (info.status === 'expirada') {
+                        pararVerificacaoPagamento();
+                        document.getElementById('pagamento').hidden = true;
+                        limparPendente();
+                        mostrarMsg('O prazo de pagamento acabou e a data foi liberada. Faça uma nova reserva.', 'erro');
+                        carregarReservas();
+                    } else if (exibirSePendente) {
+                        mostrarMsg('Pagamento ainda pendente de confirmação.', 'erro');
+                    }
+                } catch (_) {
+                    if (exibirSePendente) {
+                        mostrarMsg('Não foi possível consultar o status agora.', 'erro');
+                    }
+                }
+            }
+
+            function iniciarVerificacaoPagamento(reservaId) {
+                pararVerificacaoPagamento();
+                timerPagamento = setInterval(() => {
+                    consultarStatusReserva(reservaId, false);
+                }, 3000);
+            }
+
+            function fmtTempo(ms) {
+                const total = Math.max(0, Math.floor(ms / 1000));
+                const m = String(Math.floor(total / 60)).padStart(2, '0');
+                const s = String(total % 60).padStart(2, '0');
+                return m + ':' + s;
+            }
+
+            function iniciarContagem(expiraEm) {
+                if (timerContagem) clearInterval(timerContagem);
+                const alvo = new Date(expiraEm).getTime();
+                const el = document.getElementById('espera-tempo');
+
+                function atualizar() {
+                    const resta = alvo - Date.now();
+                    if (resta <= 0) {
+                        el.textContent = 'Prazo de pagamento encerrado. Conferindo...';
+                        if (timerContagem) clearInterval(timerContagem);
+                        timerContagem = null;
+                        return;
+                    }
+                    el.textContent = 'Tempo restante para pagar: ' + fmtTempo(resta);
+                }
+
+                atualizar();
+                timerContagem = setInterval(atualizar, 1000);
+            }
+
+            // Guarda a reserva pendente neste navegador para o painel voltar se a página for recarregada
+            function salvarPendente(d) {
+                try {
+                    localStorage.setItem('ninoReservaPendente', JSON.stringify({
+                        id: d.id, codigo: d.codigo, espaco: d.espaco, data: d.data, valor: d.valor,
+                        expiraEm: d.expiraEm, pixCopiaECola: d.pixCopiaECola, qrCode: d.qrCode
+                    }));
+                } catch (_) {}
+            }
+
+            function limparPendente() {
+                try { localStorage.removeItem('ninoReservaPendente'); } catch (_) {}
+            }
+
+            function mostrarPainelPagamento(d) {
+                const dataTxt = d.data.split('-').reverse().join('/');
+                const valorTxt = Number(d.valor).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+                const prazo = new Date(d.expiraEm).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+
+                codigoReserva = d.codigo;
+                document.getElementById('pag-resumo').textContent = d.espaco + ' em ' + dataTxt + ' - ' + valorTxt;
+                document.getElementById('pag-qr').src = d.qrCode;
+                document.getElementById('pag-codigo').value = d.pixCopiaECola;
+                document.getElementById('pag-aviso').textContent =
+                    'Pague até às ' + prazo + ' ou a data volta a ficar livre. Assim que o pagamento for confirmado, esta tela será atualizada automaticamente (Reserva #' + d.id + ').';
+                document.getElementById('pagamento').hidden = false;
+
+                document.getElementById('pag-copiar').onclick = function () {
+                    const campo = document.getElementById('pag-codigo');
+                    campo.select();
+                    (navigator.clipboard ? navigator.clipboard.writeText(campo.value) : Promise.reject())
+                        .then(() => mostrarMsg('Código Pix copiado!', 'ok'))
+                        .catch(() => { document.execCommand('copy'); });
+                };
+                document.getElementById('pag-cancelar').onclick = function () { cancelarReservaAtual(d.id); };
+
+                iniciarVerificacaoPagamento(d.id);
+                iniciarContagem(d.expiraEm);
+            }
+
+            async function restaurarPendente() {
+                let salvo = null;
+                try { salvo = JSON.parse(localStorage.getItem('ninoReservaPendente') || 'null'); } catch (_) {}
+
+                const valido = salvo &&
+                    Number.isInteger(salvo.id) &&
+                    /^[a-f0-9]{32}$/.test(String(salvo.codigo)) &&
+                    /^\d{4}-\d{2}-\d{2}$/.test(String(salvo.data)) &&
+                    typeof salvo.espaco === 'string' &&
+                    typeof salvo.pixCopiaECola === 'string' &&
+                    typeof salvo.qrCode === 'string' &&
+                    salvo.qrCode.startsWith('data:image/png;base64,');
+                if (!valido) return;
+
+                try {
+                    const r = await fetch(API + '/reservas/' + encodeURIComponent(salvo.id) + '/status?codigo=' + encodeURIComponent(salvo.codigo));
+                    if (r.status === 404) { limparPendente(); return; }
+                    if (!r.ok) return;
+                    const info = await r.json();
+
+                    if (info.status === 'confirmado') {
+                        codigoReserva = salvo.codigo;
+                        mostrarConfirmacaoConcluida(info);
+                    } else if (info.status === 'pendente') {
+                        mostrarMsg('Você tem uma reserva aguardando pagamento.', 'ok');
+                        mostrarPainelPagamento(salvo);
+                    } else {
+                        limparPendente();
+                    }
+                } catch (_) {}
+            }
+
+            async function cancelarReservaAtual(id) {
+                if (!window.confirm('Cancelar esta reserva? A data volta a ficar livre. Se você já pagou o Pix, fale com o Nino Clube para a devolução.')) return;
+
+                const botao = document.getElementById('pag-cancelar');
+                botao.disabled = true;
+                try {
+                    const r = await fetch(API + '/reservas/' + encodeURIComponent(id) + '/cancelar', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ codigo: codigoReserva })
+                    });
+                    const dados = await r.json();
+
+                    if (!r.ok) {
+                        mostrarMsg(dados.erro || 'Não foi possível cancelar a reserva.', 'erro');
+                        return;
+                    }
+
+                    pararVerificacaoPagamento();
+                    if (typeof limparPendente === 'function') limparPendente();
+                    document.getElementById('pagamento').hidden = true;
+                    mostrarMsg(
+                        dados.status === 'cancelada'
+                            ? 'Reserva cancelada. A data voltou a ficar livre.'
+                            : 'O prazo de pagamento já tinha acabado e a data foi liberada.',
+                        'ok'
+                    );
+                    carregarReservas();
+                } catch (_) {
+                    mostrarMsg('Não foi possível falar com o servidor. Tente de novo.', 'erro');
+                } finally {
+                    botao.disabled = false;
+                }
             }
 
             function render() {
@@ -307,7 +510,7 @@
                     try {
                         const resp = await fetch(API + '/reservas?espaco=' + encodeURIComponent(espaco));
                         const lista = await resp.json();
-                        lista.forEach(r => diasEntre(r.dataInicio, r.dataFim).forEach(d => reservadas.add(d)));
+                        reservadas = new Set(lista.map(r => r.data));
                     } catch (e) {
                         mostrarMsg('Não foi possível carregar as datas reservadas. O servidor está ligado?', 'erro');
                     }
@@ -337,141 +540,46 @@
 
             render();
 
-            // ---------- LOGIN / CONTA ----------
-            let token = null;
-            try { token = localStorage.getItem('nino_token'); } catch (e) {}
-            let modoCriar = false;
-            const $ = id => document.getElementById(id);
-
-            function mostrarMsgAuth(texto, tipo) {
-                $('msg-auth').textContent = texto;
-                $('msg-auth').className = 'msg-reserva ' + (tipo || '');
-            }
-
-            function guardarSessao(novoToken, usuario) {
-                token = novoToken;
-                try { localStorage.setItem('nino_token', token); } catch (e) {}
-                mostrarLogado(usuario);
-            }
-
-            function mostrarLogado(usuario) {
-                $('u-nome').textContent = usuario.nome;
-                $('usuario-box').hidden = false;
-                $('auth-box').hidden = true;
-            }
-
-            function mostrarDeslogado() {
-                token = null;
-                try { localStorage.removeItem('nino_token'); } catch (e) {}
-                $('usuario-box').hidden = true;
-                $('auth-box').hidden = false;
-                $('pagamento').hidden = true;
-            }
-
-            function definirModo(criar) {
-                modoCriar = criar;
-                $('tab-entrar').classList.toggle('ativo', !criar);
-                $('tab-criar').classList.toggle('ativo', criar);
-                $('a-tel').hidden = !criar;
-                $('a-enviar').textContent = criar ? 'Criar conta' : 'Entrar';
-                mostrarMsgAuth('');
-            }
-
-            $('tab-entrar').addEventListener('click', () => definirModo(false));
-            $('tab-criar').addEventListener('click', () => definirModo(true));
-
-            // máscara do CPF: 000.000.000-00
-            $('a-cpf').addEventListener('input', e => {
-                const n = e.target.value.replace(/\D/g, '').slice(0, 11);
-                e.target.value = n.replace(/(\d{3})(\d)/, '$1.$2').replace(/(\d{3})(\d)/, '$1.$2').replace(/(\d{3})(\d{1,2})$/, '$1-$2');
-            });
-
-            $('a-enviar').addEventListener('click', async () => {
-                const nome = $('a-nome').value.trim();
-                const tel = $('a-tel').value.trim();
-                const cpf = $('a-cpf').value.trim();
-
-                if (!nome || !cpf || (modoCriar && !tel)) {
-                    mostrarMsgAuth(modoCriar ? 'Preencha nome, telefone e CPF.' : 'Preencha nome e CPF.', 'erro');
-                    return;
-                }
-                $('a-enviar').disabled = true;
-                mostrarMsgAuth('Aguarde...');
-                try {
-                    const resp = await fetch(API + (modoCriar ? '/auth/cadastro' : '/auth/login'), {
-                        method: 'POST',
-                        headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify(modoCriar ? { nome, telefone: tel, cpf } : { nome, cpf })
-                    });
-                    const dados = await resp.json();
-                    if (!resp.ok) { mostrarMsgAuth(dados.erro || 'Não foi possível entrar.', 'erro'); return; }
-                    guardarSessao(dados.token, dados.usuario);
-                    mostrarMsgAuth('');
-                    $('a-nome').value = ''; $('a-tel').value = ''; $('a-cpf').value = '';
-                } catch (e) {
-                    mostrarMsgAuth('Não foi possível falar com o servidor.', 'erro');
-                } finally {
-                    $('a-enviar').disabled = false;
-                }
-            });
-
-            $('btn-sair').addEventListener('click', async () => {
-                try { await fetch(API + '/auth/logout', { method: 'POST', headers: { Authorization: 'Bearer ' + token } }); } catch (e) {}
-                mostrarDeslogado();
-                mostrarMsg('');
-            });
-
-            // Se já havia sessão salva, confere se ainda vale
-            if (token) {
-                fetch(API + '/auth/eu', { headers: { Authorization: 'Bearer ' + token } })
-                    .then(r => r.ok ? r.json() : Promise.reject())
-                    .then(d => mostrarLogado(d.usuario))
-                    .catch(() => mostrarDeslogado());
-            }
+            restaurarPendente();
 
             window.solicitarReserva = async function () {
+                const nome = document.getElementById('f-nome').value.trim();
+                const tel  = document.getElementById('f-tel').value.trim();
+                const cpf  = document.getElementById('f-cpf').value.trim();
                 const item = selectItem.value;
 
-                if (!token) {
-                    mostrarMsg('Entre ou crie sua conta acima para reservar.', 'erro');
-                    $('auth-box').scrollIntoView({ behavior: 'smooth', block: 'center' });
-                    return;
-                }
-                if (!item || !selectedDate) {
-                    mostrarMsg('Escolha o espaço e selecione uma data no calendário.', 'erro');
+                if (!nome || !tel || !cpf || !item || !selectedDate) {
+                    mostrarMsg('Preencha todos os campos e selecione uma data no calendário.', 'erro');
                     return;
                 }
 
-                const botao = document.querySelector('.form-agendamento > .btn-reserva');
+                const botao = document.querySelector('.btn-reserva');
                 botao.disabled = true;
+                pararVerificacaoPagamento();
                 document.getElementById('pagamento').hidden = true;
+                document.getElementById('confirmacao-pagamento').hidden = true;
                 mostrarMsg('Enviando...');
 
                 try {
                     const resp = await fetch(API + '/reservas', {
                         method: 'POST',
-                        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
-                        body: JSON.stringify({ espaco: item, dataInicio: iso(selectedDate) })
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ nome: nome, telefone: tel, cpf: cpf, espaco: item, data: iso(selectedDate) })
                     });
                     const dados = await resp.json();
 
-                    if (resp.status === 401) {
-                        mostrarDeslogado();
-                        mostrarMsg('Sua sessão expirou. Entre novamente.', 'erro');
-                    } else if (!resp.ok) {
+                    if (!resp.ok) {
                         mostrarMsg(dados.erro || 'Não foi possível concluir a reserva.', 'erro');
                     } else {
-                        const br = d => d.split('-').reverse().join('/');
-                        const dataTxt = dados.dias === 1 ? br(dados.dataInicio)
-                            : br(dados.dataInicio) + ' a ' + br(dados.dataFim) + ' (' + dados.dias + ' dias)';
+                        const dataTxt = selectedDate.toLocaleDateString('pt-BR');
                         const valorTxt = Number(dados.valor).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
                         const prazo = new Date(dados.expiraEm).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
-                        mostrarMsg('Reserva registrada! Falta o pagamento para confirmar.', 'ok');
+                        mostrarMsg('Reserva registrada! Aguardando confirmação do pagamento.', 'ok');
                         document.getElementById('pag-resumo').textContent = item + ' em ' + dataTxt + ' - ' + valorTxt;
                         document.getElementById('pag-qr').src = dados.qrCode;
                         document.getElementById('pag-codigo').value = dados.pixCopiaECola;
                         document.getElementById('pag-aviso').textContent =
-                            'Pague até às ' + prazo + ' ou a data volta a ficar livre. Depois de pagar, envie o comprovante ao Nino Clube informando o código da reserva #' + dados.id + '. A reserva só é confirmada depois que o pagamento for conferido.';
+                            'Pague até às ' + prazo + ' ou a data volta a ficar livre. Assim que o pagamento for confirmado, esta tela será atualizada automaticamente (Reserva #' + dados.id + ').';
                         document.getElementById('pagamento').hidden = false;
                         document.getElementById('pagamento').scrollIntoView({ behavior: 'smooth', block: 'center' });
                         document.getElementById('pag-copiar').onclick = function () {
@@ -481,10 +589,15 @@
                                 .then(() => mostrarMsg('Código Pix copiado!', 'ok'))
                                 .catch(() => { document.execCommand('copy'); });
                         };
-                        
-                        
-                        
+                        document.getElementById('pag-cancelar').onclick = function () { cancelarReservaAtual(dados.id); };
+                        document.getElementById('f-nome').value = '';
+                        document.getElementById('f-tel').value = '';
+                        document.getElementById('f-cpf').value = '';
                         limparDataSelecionada();
+                        codigoReserva = dados.codigo;
+                        iniciarVerificacaoPagamento(dados.id);
+                        salvarPendente(dados);
+                        iniciarContagem(dados.expiraEm);
                     }
                 } catch (e) {
                     mostrarMsg('Não foi possível falar com o servidor. Ele está ligado (npm run dev)?', 'erro');
