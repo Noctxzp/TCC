@@ -2,6 +2,7 @@
 
 const express = require("express");
 const cors = require("cors");
+const db = require("./db");
 const app = express();
 
 // Sites que podem chamar esta API pelo navegador.
@@ -21,62 +22,118 @@ app.use(cors({
 }));
 app.use(express.json());
 
-// ---------- USUÁRIOS ----------
+// ---------- AUTENTICAÇÃO (nome + CPF) ----------
 
-// Usuários cadastrados no sistema (em memória: some ao reiniciar o servidor)
-let usuarios = [
-  { id: 1, nome: "Richard Teixeira", email: "richard@gmail.com", telefone: "11987563468", criadoEm: new Date() },
-  { id: 2, nome: "Noemy portapilla", email: "noemy@gmail.com", telefone: "11934567896", criadoEm: new Date() },
-  { id: 3, nome: "Anthony Ferreira Rosembauer", email: "anthonyferreira@gmail.com", telefone: "11994207516", criadoEm: new Date() },
-  { id: 4, nome: "Leandro Pereira", email: "leandro@gmail.com", telefone: "11987654321", criadoEm: new Date() },
-  { id: 5, nome: "Guilherme Galdino", email: "guilherme@gmail.com", telefone: "11934209876", criadoEm: new Date() },
-];
+const crypto = require("crypto");
+const QRCode = require("qrcode");
+const { gerarPixCopiaECola } = require("./pix");
 
-let proximoId = Math.max(...usuarios.map(u => u.id)) + 1;
+const DIAS_SESSAO = 30;
+const PRECO_DIARIA = Number(process.env.PRECO_DIARIA || 0);
+const PRAZO_PAGAMENTO_MIN = Number(process.env.PRAZO_PAGAMENTO_MIN || 30);
+const ADMIN_CHAVE = process.env.ADMIN_CHAVE || "";
 
-app.get("/usuarios", (req, res) => {
-  res.json(usuarios);
-});
+const soNumeros = t => String(t || "").replace(/\D/g, "");
 
-app.get("/usuarios/:id", (req, res) => {
-  const id = Number(req.params.id);
-  const user = usuarios.find(u => u.id === id);
+// "João  da Silva" -> "joao da silva"
+function normalizarNome(t) {
+  return String(t || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase().replace(/\s+/g, " ").trim();
+}
 
-  if (!user) return res.status(404).json({ erro: "Usuário não encontrado." });
-  res.json(user);
-});
-
-app.post("/usuarios", (req, res) => {
-  const { nome, email, telefone } = req.body || {};
-
-  if (!nome || !email || !telefone) {
-    return res.status(400).json({ erro: "nome, email e telefone são obrigatórios." });
+// Confere os dígitos verificadores do CPF
+function cpfValido(cpf) {
+  if (!/^\d{11}$/.test(cpf) || /^(\d)\1{10}$/.test(cpf)) return false;
+  for (const tam of [9, 10]) {
+    let soma = 0;
+    for (let i = 0; i < tam; i++) soma += Number(cpf[i]) * (tam + 1 - i);
+    if ((soma * 10) % 11 % 10 !== Number(cpf[tam])) return false;
   }
-  if (usuarios.some(u => u.email === email)) {
-    return res.status(409).json({ erro: "E-mail já cadastrado." });
+  return true;
+}
+
+function criarSessao(usuarioId) {
+  const token = crypto.randomBytes(32).toString("hex");
+  const expira = new Date(Date.now() + DIAS_SESSAO * 86400000).toISOString();
+  db.prepare("INSERT INTO sessoes (token, usuario_id, expira_em) VALUES (?, ?, ?)").run(token, usuarioId, expira);
+  return token;
+}
+
+const publico = u => ({ id: u.id, nome: u.nome, telefone: u.telefone });
+
+// Exige login: lê "Authorization: Bearer <token>"
+function exigirLogin(req, res, next) {
+  const token = (req.headers.authorization || "").replace(/^Bearer\s+/i, "");
+  const usuario = token && db.prepare(`
+    SELECT u.* FROM sessoes s JOIN usuarios u ON u.id = s.usuario_id
+    WHERE s.token = ? AND s.expira_em > ?`).get(token, new Date().toISOString());
+
+  if (!usuario) return res.status(401).json({ erro: "Faça login para continuar." });
+  req.usuario = usuario;
+  req.token = token;
+  next();
+}
+
+// Limita tentativas de login por IP (10 a cada 15 min) para ninguém ficar chutando CPFs
+const tentativas = new Map();
+function limitarTentativas(req, res, next) {
+  const agora = Date.now();
+  const lista = (tentativas.get(req.ip) || []).filter(t => agora - t < 15 * 60000);
+  if (lista.length >= 10) return res.status(429).json({ erro: "Muitas tentativas. Aguarde alguns minutos." });
+  lista.push(agora);
+  tentativas.set(req.ip, lista);
+  next();
+}
+
+app.post("/auth/cadastro", limitarTentativas, (req, res) => {
+  const nome = String(req.body?.nome || "").trim().replace(/\s+/g, " ");
+  const telefone = String(req.body?.telefone || "").trim();
+  const cpf = soNumeros(req.body?.cpf);
+
+  if (nome.length < 3 || !soNumeros(telefone) || !cpf) {
+    return res.status(400).json({ erro: "Informe nome, telefone e CPF." });
+  }
+  if (soNumeros(telefone).length < 10) return res.status(400).json({ erro: "Telefone inválido." });
+  if (!cpfValido(cpf)) return res.status(400).json({ erro: "CPF inválido." });
+  if (db.prepare("SELECT 1 FROM usuarios WHERE cpf = ?").get(cpf)) {
+    return res.status(409).json({ erro: "Este CPF já tem cadastro. Use a opção Entrar." });
   }
 
-  const user = { id: proximoId++, nome, email, telefone, criadoEm: new Date() };
-  usuarios.push(user);
-  res.status(201).json(user);
+  const { lastInsertRowid } = db
+    .prepare("INSERT INTO usuarios (nome, nome_norm, telefone, cpf) VALUES (?, ?, ?, ?)")
+    .run(nome, normalizarNome(nome), telefone, cpf);
+
+  const usuario = db.prepare("SELECT * FROM usuarios WHERE id = ?").get(lastInsertRowid);
+  res.status(201).json({ token: criarSessao(usuario.id), usuario: publico(usuario) });
 });
 
-app.delete("/usuarios/:id", (req, res) => {
-  const id = Number(req.params.id);
-  const index = usuarios.findIndex(u => u.id === id);
+app.post("/auth/login", limitarTentativas, (req, res) => {
+  const nome = normalizarNome(req.body?.nome);
+  const cpf = soNumeros(req.body?.cpf);
 
-  if (index === -1) return res.status(404).json({ erro: "Usuário não encontrado." });
+  const usuario = db.prepare("SELECT * FROM usuarios WHERE cpf = ? AND nome_norm = ?").get(cpf, nome);
+  if (!usuario) return res.status(401).json({ erro: "Nome ou CPF não conferem." });
 
-  usuarios.splice(index, 1);
-  res.json({ mensagem: "Usuário removido." });
+  res.json({ token: criarSessao(usuario.id), usuario: publico(usuario) });
+});
+
+app.get("/auth/eu", exigirLogin, (req, res) => res.json({ usuario: publico(req.usuario) }));
+
+app.post("/auth/logout", exigirLogin, (req, res) => {
+  db.prepare("DELETE FROM sessoes WHERE token = ?").run(req.token);
+  res.json({ mensagem: "Sessão encerrada." });
 });
 
 // ---------- RESERVAS ----------
 
 const ESPACOS = ["Chácara Riveira", "Vila Gilda"];
 
-let reservas = [];
-let proximaReservaId = 1;
+// Reservas pendentes cujo prazo de pagamento acabou liberam a data
+function expirarPendentes() {
+  db.prepare("UPDATE reservas SET status = 'expirada' WHERE status = 'pendente' AND expira_em < ?")
+    .run(new Date().toISOString());
+  db.prepare("DELETE FROM sessoes WHERE expira_em < ?").run(new Date().toISOString());
+}
 
 // Data de hoje no formato AAAA-MM-DD (horário local)
 function hojeISO() {
@@ -94,67 +151,116 @@ function dataValida(texto) {
   return d.getFullYear() === ano && d.getMonth() === mes - 1 && d.getDate() === dia;
 }
 
-// Listar reservas (filtros opcionais: ?espaco=Vila Gilda&data=2026-12-25)
+// Quantidade de dias entre duas datas AAAA-MM-DD, contando entrada e saída (10 a 12 = 3)
+const MAX_DIAS = 30;
+function contarDias(inicio, fim) {
+  return Math.round((Date.parse(fim + "T00:00:00Z") - Date.parse(inicio + "T00:00:00Z")) / 86400000) + 1;
+}
+
+const COLS_RESERVA = "id, espaco, data_inicio AS dataInicio, data_fim AS dataFim, dias, valor, status, expira_em AS expiraEm";
+
+// Lista PÚBLICA (usada pelo calendário): só espaço e período, sem dados de pessoas
 app.get("/reservas", (req, res) => {
-  const { espaco, data } = req.query;
-  let lista = reservas;
-
-  if (espaco) lista = lista.filter(r => r.espaco === espaco);
-  if (data) lista = lista.filter(r => r.data === data);
-
-  res.json(lista);
+  expirarPendentes();
+  const { espaco } = req.query;
+  const where = espaco ? "AND espaco = ?" : "";
+  res.json(db.prepare(
+    `SELECT id, espaco, data_inicio AS dataInicio, data_fim AS dataFim, status
+     FROM reservas WHERE status != 'expirada' ${where} ORDER BY data_inicio`
+  ).all(...(espaco ? [espaco] : [])));
 });
 
-// Buscar uma reserva
-app.get("/reservas/:id", (req, res) => {
-  const id = Number(req.params.id);
-  const reserva = reservas.find(r => r.id === id);
-
-  if (!reserva) return res.status(404).json({ erro: "Reserva não encontrada." });
-  res.json(reserva);
+// Reservas da pessoa logada
+app.get("/minhas-reservas", exigirLogin, (req, res) => {
+  expirarPendentes();
+  res.json(db.prepare(`SELECT ${COLS_RESERVA} FROM reservas WHERE usuario_id = ? ORDER BY data_inicio DESC`)
+    .all(req.usuario.id));
 });
 
-// Criar reserva
-app.post("/reservas", (req, res) => {
-  const { nome, telefone, espaco, data } = req.body || {};
+// Cria a reserva só se o período não encostar em outra ativa (transação = sem corrida entre duas pessoas)
+const inserirReserva = db.transaction((usuarioId, espaco, inicio, fim, dias, valor, expiraEm) => {
+  const conflito = db.prepare(
+    `SELECT 1 FROM reservas WHERE espaco = ? AND status IN ('pendente', 'paga')
+     AND data_inicio <= ? AND data_fim >= ?`).get(espaco, fim, inicio);
+  if (conflito) return null;
+  return db.prepare(
+    "INSERT INTO reservas (usuario_id, espaco, data_inicio, data_fim, dias, valor, expira_em) VALUES (?, ?, ?, ?, ?, ?, ?)"
+  ).run(usuarioId, espaco, inicio, fim, dias, valor, expiraEm).lastInsertRowid;
+});
 
-  if (!nome || !telefone || !espaco || !data) {
-    return res.status(400).json({ erro: "nome, telefone, espaco e data são obrigatórios." });
-  }
+// Criar reserva (precisa estar logado; nome e telefone vêm da conta). dataFim é opcional (= 1 dia)
+app.post("/reservas", exigirLogin, async (req, res) => {
+  const { espaco, dataInicio } = req.body || {};
+  const dataFim = req.body?.dataFim || dataInicio;
+
+  if (!espaco || !dataInicio) return res.status(400).json({ erro: "espaco e dataInicio são obrigatórios." });
   if (!ESPACOS.includes(espaco)) {
     return res.status(400).json({ erro: `Espaço inválido. Use: ${ESPACOS.join(" ou ")}.` });
   }
-  if (!dataValida(data)) {
+  if (!dataValida(dataInicio) || !dataValida(dataFim)) {
     return res.status(400).json({ erro: "Data inválida. Use o formato AAAA-MM-DD." });
   }
-  if (data < hojeISO()) {
-    return res.status(400).json({ erro: "Não é possível reservar uma data que já passou." });
-  }
-  if (reservas.some(r => r.espaco === espaco && r.data === data)) {
-    return res.status(409).json({ erro: "Esse espaço já está reservado nessa data." });
-  }
+  if (dataInicio < hojeISO()) return res.status(400).json({ erro: "Não é possível reservar uma data que já passou." });
+  if (dataFim < dataInicio) return res.status(400).json({ erro: "A saída não pode ser antes da entrada." });
 
-  const reserva = {
-    id: proximaReservaId++,
-    nome: nome.trim(),
-    telefone: telefone.trim(),
-    espaco,
-    data,
-    criadoEm: new Date()
-  };
-  reservas.push(reserva);
-  res.status(201).json(reserva);
+  const dias = contarDias(dataInicio, dataFim);
+  if (dias > MAX_DIAS) return res.status(400).json({ erro: `O máximo é ${MAX_DIAS} dias por reserva.` });
+  if (!(PRECO_DIARIA > 0)) return res.status(500).json({ erro: "Preço da diária não configurado (PRECO_DIARIA)." });
+
+  expirarPendentes();
+  const valor = Math.round(PRECO_DIARIA * dias * 100) / 100;
+  const expiraEm = new Date(Date.now() + PRAZO_PAGAMENTO_MIN * 60000).toISOString();
+
+  const id = inserirReserva(req.usuario.id, espaco, dataInicio, dataFim, dias, valor, expiraEm);
+  if (!id) return res.status(409).json({ erro: "Esse espaço já está reservado em um ou mais dias desse período." });
+
+  try {
+    const pixCopiaECola = gerarPixCopiaECola({
+      chave: process.env.PIX_CHAVE,
+      valor,
+      nome: process.env.PIX_NOME,
+      cidade: process.env.PIX_CIDADE,
+      txid: "NINO" + id
+    });
+    const qrCode = await QRCode.toDataURL(pixCopiaECola, { margin: 1, width: 440 });
+    res.status(201).json({ id, espaco, dataInicio, dataFim, dias, valor, status: "pendente", expiraEm, pixCopiaECola, qrCode });
+  } catch (erro) {
+    db.prepare("DELETE FROM reservas WHERE id = ?").run(id); // não deixa reserva sem Pix
+    res.status(500).json({ erro: "Não foi possível gerar o Pix. Confira as variáveis PIX_* no .env." });
+  }
 });
 
-// Cancelar reserva
-app.delete("/reservas/:id", (req, res) => {
-  const id = Number(req.params.id);
-  const index = reservas.findIndex(r => r.id === id);
+// Cancelar: só o dono da reserva
+app.delete("/reservas/:id", exigirLogin, (req, res) => {
+  const { changes } = db.prepare("DELETE FROM reservas WHERE id = ? AND usuario_id = ?")
+    .run(Number(req.params.id), req.usuario.id);
 
-  if (index === -1) return res.status(404).json({ erro: "Reserva não encontrada." });
-
-  reservas.splice(index, 1);
+  if (changes === 0) return res.status(404).json({ erro: "Reserva não encontrada." });
   res.json({ mensagem: "Reserva cancelada." });
+});
+
+// ADMIN: confirmar pagamento (header "x-admin-chave" = ADMIN_CHAVE do .env)
+function exigirAdmin(req, res, next) {
+  const enviada = Buffer.from(String(req.headers["x-admin-chave"] || ""));
+  const correta = Buffer.from(ADMIN_CHAVE);
+  if (!ADMIN_CHAVE || enviada.length !== correta.length || !crypto.timingSafeEqual(enviada, correta)) {
+    return res.status(403).json({ erro: "Acesso negado." });
+  }
+  next();
+}
+
+app.post("/admin/reservas/:id/confirmar", exigirAdmin, (req, res) => {
+  const { changes } = db.prepare("UPDATE reservas SET status = 'paga' WHERE id = ? AND status != 'expirada'")
+    .run(Number(req.params.id));
+  if (changes === 0) return res.status(404).json({ erro: "Reserva não encontrada ou já expirada." });
+  res.json({ mensagem: "Pagamento confirmado." });
+});
+
+app.get("/admin/reservas", exigirAdmin, (req, res) => {
+  expirarPendentes();
+  res.json(db.prepare(
+    `SELECT r.id, r.espaco, r.data_inicio AS dataInicio, r.data_fim AS dataFim, r.dias, r.valor, r.status, u.nome, u.telefone, u.cpf
+     FROM reservas r JOIN usuarios u ON u.id = r.usuario_id ORDER BY r.data_inicio`).all());
 });
 
 // api do clima

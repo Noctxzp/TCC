@@ -100,9 +100,21 @@
             <hr class="cal-divider">
 
             <div class="form-agendamento">
-                <input type="text" id="f-nome" placeholder="Seu nome completo">
-                <input type="tel" id="f-tel" placeholder="Telefone / WhatsApp">
-                <input type="text" id="f-cpf" placeholder="CPF (somente números)" inputmode="numeric" maxlength="14" autocomplete="off">
+                <div class="auth-box" id="auth-box">
+                    <div class="auth-tabs">
+                        <button type="button" id="tab-entrar" class="ativo">Entrar</button>
+                        <button type="button" id="tab-criar">Criar conta</button>
+                    </div>
+                    <input type="text" id="a-nome" placeholder="Nome completo" autocomplete="name">
+                    <input type="tel" id="a-tel" placeholder="Telefone / WhatsApp" autocomplete="tel" hidden>
+                    <input type="text" id="a-cpf" placeholder="CPF (somente números)" inputmode="numeric" maxlength="14" autocomplete="off">
+                    <button class="btn-reserva" type="button" id="a-enviar">Entrar</button>
+                    <p class="msg-reserva" id="msg-auth"></p>
+                </div>
+                <div class="usuario-box" id="usuario-box" hidden>
+                    <span>Olá, <strong id="u-nome"></strong></span>
+                    <button type="button" id="btn-sair">Sair</button>
+                </div>
                 <select id="f-item">
                     <option value="" disabled selected>Selecione o espaço</option>
                     <option value="Chácara Riveira">Chácara Riveira</option>
@@ -156,6 +168,15 @@
             function mostrarMsg(texto, tipo) {
                 msg.textContent = texto;
                 msg.className = 'msg-reserva ' + (tipo || '');
+            }
+
+            // Lista os dias (AAAA-MM-DD) de um período, inclusive entrada e saída
+            function diasEntre(inicio, fim) {
+                const lista = [];
+                for (let t = Date.parse(inicio + 'T00:00:00Z'); t <= Date.parse(fim + 'T00:00:00Z'); t += 86400000) {
+                    lista.push(new Date(t).toISOString().slice(0, 10));
+                }
+                return lista;
             }
 
             function limparDataSelecionada() {
@@ -286,7 +307,7 @@
                     try {
                         const resp = await fetch(API + '/reservas?espaco=' + encodeURIComponent(espaco));
                         const lista = await resp.json();
-                        reservadas = new Set(lista.map(r => r.data));
+                        lista.forEach(r => diasEntre(r.dataInicio, r.dataFim).forEach(d => reservadas.add(d)));
                     } catch (e) {
                         mostrarMsg('Não foi possível carregar as datas reservadas. O servidor está ligado?', 'erro');
                     }
@@ -316,18 +337,112 @@
 
             render();
 
+            // ---------- LOGIN / CONTA ----------
+            let token = null;
+            try { token = localStorage.getItem('nino_token'); } catch (e) {}
+            let modoCriar = false;
+            const $ = id => document.getElementById(id);
+
+            function mostrarMsgAuth(texto, tipo) {
+                $('msg-auth').textContent = texto;
+                $('msg-auth').className = 'msg-reserva ' + (tipo || '');
+            }
+
+            function guardarSessao(novoToken, usuario) {
+                token = novoToken;
+                try { localStorage.setItem('nino_token', token); } catch (e) {}
+                mostrarLogado(usuario);
+            }
+
+            function mostrarLogado(usuario) {
+                $('u-nome').textContent = usuario.nome;
+                $('usuario-box').hidden = false;
+                $('auth-box').hidden = true;
+            }
+
+            function mostrarDeslogado() {
+                token = null;
+                try { localStorage.removeItem('nino_token'); } catch (e) {}
+                $('usuario-box').hidden = true;
+                $('auth-box').hidden = false;
+                $('pagamento').hidden = true;
+            }
+
+            function definirModo(criar) {
+                modoCriar = criar;
+                $('tab-entrar').classList.toggle('ativo', !criar);
+                $('tab-criar').classList.toggle('ativo', criar);
+                $('a-tel').hidden = !criar;
+                $('a-enviar').textContent = criar ? 'Criar conta' : 'Entrar';
+                mostrarMsgAuth('');
+            }
+
+            $('tab-entrar').addEventListener('click', () => definirModo(false));
+            $('tab-criar').addEventListener('click', () => definirModo(true));
+
+            // máscara do CPF: 000.000.000-00
+            $('a-cpf').addEventListener('input', e => {
+                const n = e.target.value.replace(/\D/g, '').slice(0, 11);
+                e.target.value = n.replace(/(\d{3})(\d)/, '$1.$2').replace(/(\d{3})(\d)/, '$1.$2').replace(/(\d{3})(\d{1,2})$/, '$1-$2');
+            });
+
+            $('a-enviar').addEventListener('click', async () => {
+                const nome = $('a-nome').value.trim();
+                const tel = $('a-tel').value.trim();
+                const cpf = $('a-cpf').value.trim();
+
+                if (!nome || !cpf || (modoCriar && !tel)) {
+                    mostrarMsgAuth(modoCriar ? 'Preencha nome, telefone e CPF.' : 'Preencha nome e CPF.', 'erro');
+                    return;
+                }
+                $('a-enviar').disabled = true;
+                mostrarMsgAuth('Aguarde...');
+                try {
+                    const resp = await fetch(API + (modoCriar ? '/auth/cadastro' : '/auth/login'), {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify(modoCriar ? { nome, telefone: tel, cpf } : { nome, cpf })
+                    });
+                    const dados = await resp.json();
+                    if (!resp.ok) { mostrarMsgAuth(dados.erro || 'Não foi possível entrar.', 'erro'); return; }
+                    guardarSessao(dados.token, dados.usuario);
+                    mostrarMsgAuth('');
+                    $('a-nome').value = ''; $('a-tel').value = ''; $('a-cpf').value = '';
+                } catch (e) {
+                    mostrarMsgAuth('Não foi possível falar com o servidor.', 'erro');
+                } finally {
+                    $('a-enviar').disabled = false;
+                }
+            });
+
+            $('btn-sair').addEventListener('click', async () => {
+                try { await fetch(API + '/auth/logout', { method: 'POST', headers: { Authorization: 'Bearer ' + token } }); } catch (e) {}
+                mostrarDeslogado();
+                mostrarMsg('');
+            });
+
+            // Se já havia sessão salva, confere se ainda vale
+            if (token) {
+                fetch(API + '/auth/eu', { headers: { Authorization: 'Bearer ' + token } })
+                    .then(r => r.ok ? r.json() : Promise.reject())
+                    .then(d => mostrarLogado(d.usuario))
+                    .catch(() => mostrarDeslogado());
+            }
+
             window.solicitarReserva = async function () {
-                const nome = document.getElementById('f-nome').value.trim();
-                const tel  = document.getElementById('f-tel').value.trim();
-                const cpf  = document.getElementById('f-cpf').value.trim();
                 const item = selectItem.value;
 
-                if (!nome || !tel || !cpf || !item || !selectedDate) {
-                    mostrarMsg('Preencha todos os campos e selecione uma data no calendário.', 'erro');
+                if (!token) {
+                    mostrarMsg('Entre ou crie sua conta acima para reservar.', 'erro');
+                    $('auth-box').scrollIntoView({ behavior: 'smooth', block: 'center' });
+                    return;
+                }
+                if (!item || !selectedDate) {
+                    mostrarMsg('Escolha o espaço e selecione uma data no calendário.', 'erro');
                     return;
                 }
 
-                const botao = document.querySelector('.btn-reserva');
+                const botao = document.querySelector('.form-agendamento > .btn-reserva');
                 botao.disabled = true;
                 document.getElementById('pagamento').hidden = true;
                 mostrarMsg('Enviando...');
@@ -335,15 +450,20 @@
                 try {
                     const resp = await fetch(API + '/reservas', {
                         method: 'POST',
-                        headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({ nome: nome, telefone: tel, cpf: cpf, espaco: item, data: iso(selectedDate) })
+                        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
+                        body: JSON.stringify({ espaco: item, dataInicio: iso(selectedDate) })
                     });
                     const dados = await resp.json();
 
-                    if (!resp.ok) {
+                    if (resp.status === 401) {
+                        mostrarDeslogado();
+                        mostrarMsg('Sua sessão expirou. Entre novamente.', 'erro');
+                    } else if (!resp.ok) {
                         mostrarMsg(dados.erro || 'Não foi possível concluir a reserva.', 'erro');
                     } else {
-                        const dataTxt = selectedDate.toLocaleDateString('pt-BR');
+                        const br = d => d.split('-').reverse().join('/');
+                        const dataTxt = dados.dias === 1 ? br(dados.dataInicio)
+                            : br(dados.dataInicio) + ' a ' + br(dados.dataFim) + ' (' + dados.dias + ' dias)';
                         const valorTxt = Number(dados.valor).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
                         const prazo = new Date(dados.expiraEm).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
                         mostrarMsg('Reserva registrada! Falta o pagamento para confirmar.', 'ok');
@@ -361,9 +481,9 @@
                                 .then(() => mostrarMsg('Código Pix copiado!', 'ok'))
                                 .catch(() => { document.execCommand('copy'); });
                         };
-                        document.getElementById('f-nome').value = '';
-                        document.getElementById('f-tel').value = '';
-                        document.getElementById('f-cpf').value = '';
+                        
+                        
+                        
                         limparDataSelecionada();
                     }
                 } catch (e) {
