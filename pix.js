@@ -49,4 +49,3 @@ function gerarPixCopiaECola({ chave, valor, nome, cidade, txid }) {
 }
 
 module.exports = { gerarPixCopiaECola };
-
