@@ -152,8 +152,228 @@
         <h2><i class="fas fa-map-marker-alt"></i> Localização</h2>
         <p>Nosso clube fica em uma região de fácil acesso, perfeita para fugir do estresse do dia a dia sem complicações.</p>
         <div class="mapa-placeholder">
-            <i class="fas fa-map-marked-alt"></i> Mapa interativo em breve
-        </div>
+            
+<link rel="stylesheet"
+  href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+
+<style>
+  .location-map-wrapper {
+    width: 100%;
+    max-width: 600px;
+    margin: 35px auto 0;
+  }
+
+  #location-map {
+    width: 100%;
+    height: 260px;
+    border-radius: 20px;
+    overflow: hidden;
+    background: #17171c;
+    border: 1px solid rgba(255,255,255,.12);
+  }
+
+  #location-map .leaflet-tile {
+    filter: brightness(.65) invert(1)
+      contrast(.85) hue-rotate(180deg) saturate(.65);
+  }
+
+  .location-buttons {
+    display: flex;
+    gap: 10px;
+    margin-top: 14px;
+  }
+
+  .location-buttons button {
+    flex: 1;
+    padding: 12px;
+    border-radius: 9px;
+    border: 1px solid #333;
+    background: #17171c;
+    color: white;
+    cursor: pointer;
+  }
+
+  .location-buttons button:hover {
+    border-color: #00d084;
+  }
+</style>
+
+<div class="location-map-wrapper">
+  
+<!-- Leaflet CSS -->
+<link rel="stylesheet"
+href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+
+<style>
+.location-map-wrapper {
+  width: 100%;
+  max-width: 600px;
+  margin: 35px auto 0;
+}
+
+#location-map {
+  width: 100%;
+  height: 260px;
+  border-radius: 20px;
+  overflow: hidden;
+  background: #17171c;
+  border: 1px solid rgba(255,255,255,.12);
+  z-index: 1;
+}
+
+/* Mapa escuro */
+#location-map .leaflet-tile {
+  filter: brightness(.65) invert(1)
+  contrast(.85) hue-rotate(180deg) saturate(.65);
+}
+
+#location-map .leaflet-control-zoom a {
+  background: #17171c;
+  color: white;
+  border-color: #444;
+}
+
+#location-map .leaflet-control-attribution {
+  background: rgba(15,15,18,.8);
+  color: #aaa;
+}
+
+.location-buttons {
+  display: flex;
+  gap: 10px;
+  margin-top: 14px;
+}
+
+.location-buttons button {
+  flex: 1;
+  padding: 13px;
+  border-radius: 9px;
+  border: 1px solid #333;
+  background: #17171c;
+  color: white;
+  font-weight: bold;
+  cursor: pointer;
+  transition: .2s;
+}
+
+.location-buttons button:hover {
+  border-color: #00d084;
+  color: #00d084;
+}
+
+@media(max-width:600px) {
+  #location-map {
+    height: 300px;
+  }
+}
+</style>
+
+<!-- Mapa -->
+<div class="location-map-wrapper">
+
+  <div id="location-map"></div>
+
+  <div class="location-buttons">
+    <button onclick="showUnit(0)">Rivieira</button>
+    <button onclick="showUnit(1)">Vila Gilda</button>
+  </div>
+
+</div>
+
+<!-- Leaflet JS -->
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+
+<script>
+(function() {
+
+  const units = [
+    {
+      name: "Rivieira",
+      address: "R. Platanales, 1443 - Riviera, São Paulo - SP, 04926-200",
+      lat: -23.710043,
+      lng: -46.740506
+    },
+    {
+      name: "Vila Gilda",
+      address: "R. Eng. Milton de Alvarenga Peixoto, 30 - Vila Gilda, São Paulo - SP, 04953-040",
+      lat: -23.7244206,
+      lng: -46.7554657
+    }
+  ];
+
+  const map = L.map("location-map", {
+    scrollWheelZoom: false
+  });
+
+  // OpenStreetMap
+  L.tileLayer(
+    "https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png",
+    {
+      maxZoom: 19,
+      attribution: '&copy; OpenStreetMap'
+    }
+  ).addTo(map);
+
+  const markers = [];
+
+  units.forEach((unit) => {
+
+    const marker = L.marker([
+      unit.lat,
+      unit.lng
+    ]).addTo(map);
+
+    const route =
+      "https://www.google.com/maps/dir/?api=1&destination=" +
+      unit.lat + "," + unit.lng;
+
+    marker.bindPopup(`
+      <div style="min-width:180px;color:#222">
+        <strong>${unit.name}</strong>
+        <p>${unit.address}</p>
+        <a href="${route}"
+           target="_blank"
+           rel="noopener"
+           style="color:#087d50;font-weight:bold">
+           Como chegar
+        </a>
+      </div>
+    `);
+
+    markers.push(marker);
+
+  });
+
+  // Mostrar as duas unidades
+  const group = L.featureGroup(markers);
+
+  map.fitBounds(group.getBounds(), {
+    padding: [35, 35],
+    maxZoom: 15
+  });
+
+  // Selecionar unidade
+  window.showUnit = function(index) {
+
+    const unit = units[index];
+
+    map.flyTo(
+      [unit.lat, unit.lng],
+      16,
+      { duration: 1.2 }
+    );
+
+    markers[index].openPopup();
+  };
+
+  // Corrige dimensões após carregamento
+  setTimeout(function() {
+    map.invalidateSize();
+  }, 300);
+
+})();
+</script>
+
     </section>
 
     <footer>
